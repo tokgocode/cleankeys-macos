@@ -2,13 +2,37 @@ import AppKit
 import CoreGraphics
 import ApplicationServices
 import Carbon
+import OSLog
 
 private let appName = "CleanKeys"
+
+/// Only describes why protection stopped; never contains key or user data.
+private enum CleaningInterruption: String {
+    case sessionInactive
+    case systemSleep
+    case displaySleep
+    case displayChanged
+    case secureInput
+    case eventTapUnavailable
+
+    var title: String {
+        switch self {
+        case .sessionInactive: return "macOS session became inactive"
+        case .systemSleep: return "Mac went to sleep"
+        case .displaySleep: return "Display went to sleep"
+        case .displayChanged: return "Display configuration changed"
+        case .secureInput: return "Secure keyboard input became active"
+        case .eventTapUnavailable: return "Keyboard protection was interrupted"
+        }
+    }
+}
+
 
 /// The event tap never reads, stores or logs key values.
 final class KeyboardGate {
     private var port: CFMachPort?
     private var source: CFRunLoopSource?
+    private var generation: UInt64 = 0
     var onFailure: (() -> Void)?
 
     var healthy: Bool {
@@ -27,7 +51,12 @@ final class KeyboardGate {
                 guard let info else { return Unmanaged.passUnretained(event) }
                 let gate = Unmanaged<KeyboardGate>.fromOpaque(info).takeUnretainedValue()
                 if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                    DispatchQueue.main.async { gate.onFailure?() }
+                    // Ignore a delayed callback from a tap that has already been removed.
+                    let generation = gate.generation
+                    DispatchQueue.main.async { [weak gate] in
+                        guard let gate, gate.generation == generation, gate.port != nil else { return }
+                        gate.onFailure?()
+                    }
                     return Unmanaged.passUnretained(event)
                 }
                 if type == .keyDown || type == .keyUp || type == .flagsChanged { return nil }
@@ -45,6 +74,7 @@ final class KeyboardGate {
     }
 
     func stop() {
+        generation &+= 1
         if let port {
             CGEvent.tapEnable(tap: port, enable: false)
             CFMachPortInvalidate(port)
@@ -65,6 +95,8 @@ final class CleaningWindow: NSWindow {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let gate = KeyboardGate()
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let logger = Logger(subsystem: "com.tokgocode.cleankeys", category: "lifecycle")
+    private var lastInterruption: CleaningInterruption?
     private var windows: [CleaningWindow] = []
     private var overlays: [CleaningOverlayView] = []
     private var completionToast: NSPanel?
@@ -77,31 +109,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var duration = 180
     private var workspaceObservers: [NSObjectProtocol] = []
     private var isCleaning: Bool { deadline != nil }
-
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        gate.onFailure = { [weak self] in self?.finish(reason: "Keyboard protection was interrupted.") }
+        logger.notice("CleanKeys process launched")
+        gate.onFailure = { [weak self] in
+            self?.finish(interruption: IsSecureEventInputEnabled() ? .secureInput : .eventTapUnavailable)
+        }
         refreshMenu()
         let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.willSleepNotification,
-                     NSWorkspace.sessionDidResignActiveNotification,
-                     NSWorkspace.screensDidSleepNotification] {
+        let interruptions: [(Notification.Name, CleaningInterruption)] = [
+            (NSWorkspace.willSleepNotification, .systemSleep),
+            (NSWorkspace.sessionDidResignActiveNotification, .sessionInactive),
+            (NSWorkspace.screensDidSleepNotification, .displaySleep)
+        ]
+        for (name, reason) in interruptions {
             workspaceObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.finish(reason: nil)
+                guard let self else { return }
+                self.hideCompletionToast()
+                self.finish(interruption: reason)
             })
         }
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        // CleanKeys is a menu bar accessory, not a window-based application.
+        false
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
-        finish(reason: nil)
+        logger.notice("CleanKeys process terminating")
+        finish()
         hideCompletionToast()
         for observer in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
     }
 
     @objc private func screensChanged() {
-        if isCleaning { finish(reason: "Display configuration changed.") }
+        if isCleaning { finish(interruption: .displayChanged) }
     }
 
     private func refreshMenu() {
@@ -109,7 +154,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.image = NSImage(systemSymbolName: isCleaning ? "lock.fill" : "keyboard",
                 accessibilityDescription: isCleaning ? "Keyboard blocked" : "CleanKeys")
             button.image?.isTemplate = true
-            button.toolTip = isCleaning ? "CleanKeys: cleaning mode active" : "CleanKeys"
+            button.toolTip = isCleaning ? "CleanKeys: cleaning mode active"
+                : lastInterruption.map { "CleanKeys — " + $0.title } ?? "CleanKeys"
         }
         let menu = NSMenu()
         let heading = NSMenuItem(title: isCleaning ? "Keyboard protected" : appName, action: nil, keyEquivalent: "")
@@ -200,8 +246,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert("Keyboard protection could not start", "Check Accessibility and Input Monitoring permissions in System Settings, then quit and reopen CleanKeys. No cleaning mode was started.")
             return
         }
+        lastInterruption = nil
         deadline = Date().addingTimeInterval(TimeInterval(duration))
         confirmUntil = nil
+        logger.notice("Cleaning session started")
         makeWindows()
         refreshMenu()
         tick()
@@ -243,13 +291,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func tick() {
         guard let deadline else { return }
-        guard gate.healthy, !IsSecureEventInputEnabled() else {
-            finish(reason: "Keyboard protection was interrupted or secure input became active.")
+        // Yield to system authentication rather than interfering with it.
+        if IsSecureEventInputEnabled() {
+            finish(interruption: .secureInput)
+            return
+        }
+        guard gate.healthy else {
+            finish(interruption: .eventTapUnavailable)
             return
         }
         let now = Date()
         let remaining = Countdown.secondsRemaining(until: deadline, now: now)
-        if remaining == 0 { finish(reason: nil, completed: true); return }
+        if remaining == 0 { finish(completed: true); return }
         if let confirmUntil, now >= confirmUntil { self.confirmUntil = nil }
         let fraction = Countdown.fractionRemaining(until: deadline, duration: duration, now: now)
         overlays.forEach { $0.update(remaining: remaining, fraction: fraction, confirming: confirmUntil != nil) }
@@ -257,8 +310,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func finishPressed() {
         guard isCleaning else { return }
+        if IsSecureEventInputEnabled() {
+            finish(interruption: .secureInput)
+            return
+        }
+        guard gate.healthy else {
+            finish(interruption: .eventTapUnavailable)
+            return
+        }
         if let confirmUntil, Date() < confirmUntil {
-            finish(reason: nil, completed: true)
+            finish(completed: true)
         } else {
             confirmUntil = Date().addingTimeInterval(4)
             tick()
@@ -268,7 +329,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func endFromMenu() { finishPressed() }
     @objc private func quit() { NSApp.terminate(nil) }
 
-    private func finish(reason: String?, completed: Bool = false) {
+    private func finish(interruption: CleaningInterruption? = nil, completed: Bool = false) {
         guard isCleaning else { gate.stop(); return }
         // Tear down the tap first, then remove every overlay.
         deadline = nil
@@ -279,8 +340,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windows.forEach { $0.orderOut(nil) }
         windows.removeAll()
         overlays.removeAll()
+        lastInterruption = interruption
+        if let interruption {
+            logger.notice("Cleaning interrupted: \(interruption.rawValue, privacy: .public)")
+        } else if completed {
+            logger.notice("Cleaning completed; keyboard restored")
+        } else {
+            logger.notice("Cleaning ended; keyboard restored")
+        }
         refreshMenu()
-        if let reason { status.button?.toolTip = "CleanKeys stopped: " + reason }
         if completed { showCompletionToast() }
     }
 
@@ -305,7 +373,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let dialog = NSAlert()
         dialog.messageText = "Set up CleanKeys"
-        dialog.informativeText = "Allow CleanKeys in System Settings → Privacy & Security → Accessibility. If the event tap is still unavailable, check Input Monitoring too.\n\nStart cleaning while your Mac is unlocked. CleanKeys covers your desktop and suppresses ordinary keyboard events, but cannot guarantee protection at the macOS password screen, FileVault or system-level power keys. Keep your Mac attended."
+        dialog.informativeText = "Allow CleanKeys in System Settings → Privacy & Security → Accessibility. If the event tap is still unavailable, check Input Monitoring too.\n\nStart cleaning while your Mac is unlocked. CleanKeys covers your desktop and suppresses ordinary keyboard events, but does not block Touch ID, the power button, or macOS authentication. Avoid pressing Touch ID while cleaning. If macOS locks or secure input begins, cleaning ends safely; the menu bar app stays available after unlocking. Keep your Mac attended."
         dialog.addButton(withTitle: "Open Accessibility Settings")
         dialog.addButton(withTitle: "Open Input Monitoring")
         dialog.addButton(withTitle: "Close")

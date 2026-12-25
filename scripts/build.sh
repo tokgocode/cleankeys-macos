@@ -6,8 +6,9 @@ ARCHS="${ARCHS:-$(uname -m)}"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 BUILD_DIR="$(mktemp -d)"
 trap 'rm -rf "$BUILD_DIR"' EXIT
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Info.plist "$APP/Contents/Info.plist"
+./scripts/build-icon.sh "$APP/Contents/Resources/AppIcon.icns"
 binaries=()
 for arch in $ARCHS; do
     case "$arch" in arm64|x86_64) ;; *) echo "Unsupported architecture: $arch" >&2; exit 1 ;; esac

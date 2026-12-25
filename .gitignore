@@ -3,3 +3,4 @@ dist/
 .build/
 DerivedData/
 *.xcuserstate
+generated_images/

@@ -28,7 +28,8 @@ On an unlocked, attended Mac with authorized permissions:
 - Start again and let the session expire; verify typing resumes and the brief completion toast does not intercept mouse input or steal focus.
 - Check that an accidental first Finish click expires without exiting.
 - Deny or revoke permission and confirm that cleaning mode does not claim protection.
-- Check that sleep, display changes and app termination end cleaning mode cleanly.
+- Check that sleep, display changes, session deactivation, and app termination end cleaning mode cleanly. Confirm that on wake the menu bar app stays available and reports the interruption in its tooltip; it must not resume protection automatically.
+- Open and dismiss the menu repeatedly, select themes and start/finish sessions. Confirm the menu remains anchored to CleanKeys even when neighbouring status items appear/disappear.
 
 Do not test with passwords, FileVault, or the OS lock screen. Avoid submitting screenshots, recordings, or logs containing private information.
 

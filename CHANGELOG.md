@@ -2,6 +2,13 @@
 
 Notable changes to CleanKeys are documented here.
 
+## 0.2.1 — App icon and interruption handling
+
+- Add an original Aurora-inspired app icon with native macOS Retina icon representations.
+- Keep the menu bar app resident when macOS interrupts a cleaning session; show the last interruption reason in the menu bar icon tooltip. Never automatically resume protection after unlocking.
+- Add local lifecycle diagnostics without logging input data or transmitting information.
+- Clarify that Touch ID and the power button remain controlled by macOS.
+
 ## 0.2.0 — Visual refresh
 
 - Refreshed keyboard-cleaning UI with Aurora, Zen, Cosmos, Pure Black and Pure White appearances.

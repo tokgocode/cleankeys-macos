@@ -1,0 +1,11 @@
+# CleanKeys app icon
+
+The Aurora-style icon was created with the built-in ImageGen tool. The selected PNG is the source asset; the macOS ICNS bundle resource is generated from it by `scripts/build-icon.sh` during every build. The generated originals remain in the ignored `generated_images/` directory.
+
+## Generation prompt
+
+Use case: logo-brand. Asset type: production 1024×1024 macOS application icon for CleanKeys, a keyboard-cleaning utility. Create one polished, original premium app icon: a large rounded-square tile, deep midnight navy to subtle deep teal Aurora gradient, mildly dimensional with a refined frosted surface and a fine edge highlight. In the center, a bold minimal stylized keyboard silhouette with a restrained mint-green glow, a few crisp wide-spaced keys and a single prominent four-point sparkle floating above the keyboard's upper-right corner, communicating that the keyboard is clean. Mint #8DE9D0, navy #0B192B, teal #102E3B. Straight-on orthographic composition, elegant restrained modern industrial design, highly legible at 16–32 pixels, no tiny details. Tile fills about 87% of the square canvas, centered, with evenly sized transparent outer margins and intentionally rounded corners; transparent background outside the tile, preserve actual alpha. No text, letters, numerals, watermarks, product mockups, additional objects or busy decorative details. Aim for a distinctive own-brand icon, not any existing software icon.
+
+## Refinement prompt
+
+Use case: precise-object-edit. Polish this existing CleanKeys macOS app icon for production. Preserve exactly the same overall centered rounded square silhouette, proportions, deep navy-to-teal interior, mint keyboard motif, top-right four-point star, and composition. Make one targeted refinement: completely clean up the transparent outer margins — remove all isolated cyan speckles, flecks, scratches, glows or stray pixels outside the rounded-square tile, including above its top edge. Keep the edge highlight only within the tile and produce a smooth, crisp, antialiased silhouette with genuine fully transparent alpha outside. Keep the stylish subtle gradient and depth. Do not add text, objects, or changes to the mark. Return a single square icon on a transparent background.

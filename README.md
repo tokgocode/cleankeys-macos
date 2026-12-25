@@ -1,6 +1,10 @@
-# CleanKeys for macOS
+<p align="center">
+  <img src="Resources/AppIcon.png" width="128" height="128" alt="CleanKeys Aurora app icon">
+</p>
 
-A tiny, native menu bar utility that temporarily blocks keyboard input while you clean your Mac.
+<h1 align="center">CleanKeys for macOS</h1>
+
+<p align="center">A tiny, native menu bar utility that temporarily blocks keyboard input while you clean your Mac.</p>
 
 Wiping a keyboard can trigger shortcuts, type unwanted text, or submit accidental password attempts. CleanKeys provides a dedicated, attended cleaning mode: the desktop is covered by a full-display cleaning interface, ordinary keyboard events are suppressed, and input is restored automatically after a short countdown.
 
@@ -60,9 +64,9 @@ All previews are rendered directly from the native AppKit interface using `./scr
 Use **Appearance** in the menu bar to change the keyboard-cleaning theme. Screen Cleaning always starts in black; changing its tone does not change your saved appearance.
 
 > [!IMPORTANT]
-> CleanKeys is **not** the macOS Lock Screen and does not secure the session against other people. Keep your Mac attended. It cannot guarantee suppression on the macOS password screen, FileVault, Touch ID or the power button, firmware-level input, or other system-reserved events. It does not bypass or prevent organizational idle-lock or device-management policies. Do not rely on it when the Mac is actually locked.
+> CleanKeys is **not** the macOS Lock Screen and does not secure the session against other people. Keep your Mac attended. Touch ID, the power button, FileVault, and other system-reserved controls are not blocked. Avoid pressing the Touch ID/power button while cleaning; macOS can still lock, sleep, or authenticate normally. It does not bypass or prevent organizational idle-lock or device-management policies. Do not rely on it when the Mac is actually locked.
 
-The event tap is removed at timeout, on normal exit, sleep, session deactivation, display changes, detected Secure Event Input, or event-tap failure. A process crash also releases the OS-owned tap. Mouse and trackpad input remain available.
+The event tap is removed at timeout, on normal exit, sleep, session deactivation, display changes, detected Secure Event Input, or event-tap failure. When macOS interrupts a cleaning session, CleanKeys ends protection safely and stays in the menu bar; hover over its menu bar icon to see the interruption reason. Cleaning never resumes automatically after unlocking. A process crash also releases the OS-owned tap. Mouse and trackpad input remain available.
 
 ## Build from source
 
@@ -89,6 +93,16 @@ Preview PNGs are saved in `dist/previews/`. The default build targets the curren
 ```
 
 The app bundle and ZIP/checksum are written to `dist/`. To verify a downloaded package, place the ZIP and its matching `.sha256` file in the same directory, then run `shasum -a 256 -c CleanKeys-*.zip.sha256`.
+
+## Troubleshooting
+
+If the cleaning screen disappears unexpectedly, hover over the CleanKeys menu bar icon to check the last interruption reason. If the menu bar icon itself disappears, the local macOS unified log can help distinguish a normal session ending from process termination:
+
+```sh
+log show --last 30m --predicate 'subsystem == "com.tokgocode.cleankeys"' --style compact
+```
+
+CleanKeys logs only coarse session and process lifecycle events on device; it never logs keystrokes, fingerprint data, or passwords, and does not transmit logs.
 
 ## Development and releases
 
