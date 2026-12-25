@@ -62,21 +62,15 @@ final class CleaningWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 }
 
-/// Swallows accidental keyboard input even at the local window level.
-final class CleaningView: NSView {
-    override var acceptsFirstResponder: Bool { true }
-    override func keyDown(with event: NSEvent) {}
-    override func keyUp(with event: NSEvent) {}
-    override func flagsChanged(with event: NSEvent) {}
-}
-
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let gate = KeyboardGate()
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var windows: [CleaningWindow] = []
-    private var timers: [NSTextField] = []
-    private var buttons: [NSButton] = []
-    private var instructions: [NSTextField] = []
+    private var overlays: [CleaningOverlayView] = []
+    private var completionToast: NSPanel?
+    private var mode: CleaningMode = .keyboard
+    private var screenTone: CleaningTheme = .pureBlack
+    private var theme = CleaningTheme(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .aurora
     private var timer: Timer?
     private var deadline: Date?
     private var confirmUntil: Date?
@@ -102,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         finish(reason: nil)
+        hideCompletionToast()
         for observer in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
     }
 
@@ -123,13 +118,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         if isCleaning {
             menu.addItem(item("End cleaning mode…", #selector(endFromMenu)))
+            if mode == .screen {
+                menu.addItem(item(screenTone == .pureBlack ? "Switch to white" : "Switch to black",
+                                  #selector(toggleScreenTone)))
+            }
         } else {
-            for (minutes, title) in [(1, "Clean for 1 minute"), (3, "Clean for 3 minutes"), (5, "Clean for 5 minutes")] {
-                let entry = item(title, #selector(beginFromMenu(_:)))
-                entry.tag = minutes * 60
-                menu.addItem(entry)
+            for mode in CleaningMode.allCases {
+                let modeEntry = NSMenuItem(title: mode.menuTitle, action: nil, keyEquivalent: "")
+                modeEntry.image = NSImage(systemSymbolName: mode == .keyboard ? "keyboard" : "display",
+                                          accessibilityDescription: nil)
+                let durations = NSMenu()
+                for minutes in [1, 3, 5] {
+                    let title = "Clean for \(minutes) minute" + (minutes == 1 ? "" : "s")
+                    let entry = item(title, #selector(beginFromMenu(_:)))
+                    entry.tag = minutes * 60
+                    entry.representedObject = mode.rawValue
+                    durations.addItem(entry)
+                }
+                modeEntry.submenu = durations
+                menu.addItem(modeEntry)
             }
             menu.addItem(.separator())
+            let appearance = NSMenuItem(title: "Appearance", action: nil, keyEquivalent: "")
+            appearance.image = NSImage(systemSymbolName: "paintpalette", accessibilityDescription: nil)
+            let themes = NSMenu()
+            for option in CleaningTheme.allCases {
+                let entry = item(option.title, #selector(selectTheme(_:)))
+                entry.representedObject = option.rawValue
+                entry.state = theme == option ? .on : .off
+                themes.addItem(entry)
+            }
+            appearance.submenu = themes
+            menu.addItem(appearance)
             menu.addItem(item("Permissions & help…", #selector(showHelp)))
         }
         menu.addItem(.separator())
@@ -143,8 +163,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return entry
     }
 
+    @objc private func selectTheme(_ sender: NSMenuItem) {
+        guard !isCleaning, let value = sender.representedObject as? String,
+              let selected = CleaningTheme(rawValue: value) else { return }
+        theme = selected
+        UserDefaults.standard.set(selected.rawValue, forKey: "appearance")
+        refreshMenu()
+    }
+
+    @objc private func toggleScreenTone() {
+        guard isCleaning, mode == .screen else { return }
+        screenTone = screenTone == .pureBlack ? .pureWhite : .pureBlack
+        overlays.forEach { $0.setScreenTone(screenTone) }
+        refreshMenu()
+    }
+
     @objc private func beginFromMenu(_ sender: NSMenuItem) {
-        guard !isCleaning else { return }
+        guard !isCleaning, let value = sender.representedObject as? String,
+              let selected = CleaningMode(rawValue: value),
+              [60, 180, 300].contains(sender.tag) else { return }
+        hideCompletionToast()
+        mode = selected
+        screenTone = .pureBlack
         duration = sender.tag
         guard AXIsProcessTrusted() else {
             let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
@@ -165,60 +205,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         makeWindows()
         refreshMenu()
         tick()
+        guard isCleaning else { return }
         let heartbeat = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
         timer = heartbeat
         RunLoop.main.add(heartbeat, forMode: .common)
     }
 
     private func makeWindows() {
-        // Borderless opaque screens cover the desktop. This is NOT an authenticated lock screen.
+        // Opaque screens cover the desktop. This is NOT an authenticated lock screen.
         for screen in NSScreen.screens {
+            let overlayTheme = mode == .screen ? screenTone : theme
             let window = CleaningWindow(contentRect: screen.frame, styleMask: [.borderless],
                 backing: .buffered, defer: false, screen: screen)
             window.setFrame(screen.frame, display: false)
             window.isReleasedWhenClosed = false
-            window.backgroundColor = .black
+            window.backgroundColor = overlayTheme.palette.backgrounds[0]
             window.isOpaque = true
             window.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
             window.hasShadow = false
             window.hidesOnDeactivate = false
-            let view = CleaningView(frame: NSRect(origin: .zero, size: screen.frame.size))
+            let view = CleaningOverlayView(frame: NSRect(origin: .zero, size: screen.frame.size),
+                mode: mode, theme: overlayTheme,
+                onFinish: { [weak self] in self?.finishPressed() },
+                onToggleScreenTone: { [weak self] in self?.toggleScreenTone() })
             window.contentView = view
-
-            let title = label("Cleaning mode", size: 27, weight: .semibold, color: .white)
-            let subtitle = label("Keyboard input is blocked", size: 14, weight: .regular,
-                                 color: NSColor(white: 0.64, alpha: 1))
-            let time = label("", size: 42, weight: .medium, color: .white)
-            time.font = .monospacedDigitSystemFont(ofSize: 42, weight: .medium)
-            let hint = label("Automatically ends when the timer expires", size: 12, weight: .regular,
-                             color: NSColor(white: 0.55, alpha: 1))
-            let button = NSButton(title: "Finish cleaning…", target: self, action: #selector(finishPressed))
-            button.bezelStyle = .rounded
-            button.controlSize = .large
-            button.keyEquivalent = ""
-            button.appearance = NSAppearance(named: .darkAqua)
-            button.setContentHuggingPriority(.required, for: .vertical)
-            let bottom = label("This is not macOS Lock Screen • Keep your Mac attended",
-                               size: 11, weight: .regular, color: NSColor(white: 0.5, alpha: 1))
-            let stack = NSStackView(views: [title, subtitle, time, hint, button, bottom])
-            stack.orientation = .vertical
-            stack.alignment = .centerX
-            stack.spacing = 13
-            stack.setCustomSpacing(28, after: subtitle)
-            stack.setCustomSpacing(23, after: hint)
-            stack.setCustomSpacing(24, after: button)
-            stack.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(stack)
-            NSLayoutConstraint.activate([
-                stack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-                stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-                stack.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 12),
-                stack.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -12)
-            ])
-            timers.append(time)
-            buttons.append(button)
-            instructions.append(hint)
+            overlays.append(view)
             windows.append(window)
             window.orderFrontRegardless()
         }
@@ -229,48 +241,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func label(_ value: String, size: CGFloat, weight: NSFont.Weight, color: NSColor) -> NSTextField {
-        let field = NSTextField(labelWithString: value)
-        field.font = .systemFont(ofSize: size, weight: weight)
-        field.textColor = color
-        field.alignment = .center
-        field.lineBreakMode = .byWordWrapping
-        field.maximumNumberOfLines = 2
-        return field
-    }
-
     private func tick() {
         guard let deadline else { return }
         guard gate.healthy, !IsSecureEventInputEnabled() else {
             finish(reason: "Keyboard protection was interrupted or secure input became active.")
             return
         }
-        let remaining = Countdown.secondsRemaining(until: deadline)
-        if remaining == 0 { finish(reason: nil); return }
-        let text = Countdown.display(remaining)
-        timers.forEach { $0.stringValue = text }
-        if let confirmUntil, Date() >= confirmUntil {
-            self.confirmUntil = nil
-            buttons.forEach { $0.title = "Finish cleaning…" }
-            instructions.forEach { $0.stringValue = "Automatically ends when the timer expires" }
-        }
+        let now = Date()
+        let remaining = Countdown.secondsRemaining(until: deadline, now: now)
+        if remaining == 0 { finish(reason: nil, completed: true); return }
+        if let confirmUntil, now >= confirmUntil { self.confirmUntil = nil }
+        let fraction = Countdown.fractionRemaining(until: deadline, duration: duration, now: now)
+        overlays.forEach { $0.update(remaining: remaining, fraction: fraction, confirming: confirmUntil != nil) }
     }
 
     @objc private func finishPressed() {
         guard isCleaning else { return }
         if let confirmUntil, Date() < confirmUntil {
-            finish(reason: nil)
+            finish(reason: nil, completed: true)
         } else {
             confirmUntil = Date().addingTimeInterval(4)
-            buttons.forEach { $0.title = "Confirm finish" }
-            instructions.forEach { $0.stringValue = "Click again to restore keyboard input" }
+            tick()
         }
     }
 
     @objc private func endFromMenu() { finishPressed() }
     @objc private func quit() { NSApp.terminate(nil) }
 
-    private func finish(reason: String?) {
+    private func finish(reason: String?, completed: Bool = false) {
         guard isCleaning else { gate.stop(); return }
         // Tear down the tap first, then remove every overlay.
         deadline = nil
@@ -280,11 +278,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         gate.stop()
         windows.forEach { $0.orderOut(nil) }
         windows.removeAll()
-        timers.removeAll()
-        buttons.removeAll()
-        instructions.removeAll()
+        overlays.removeAll()
         refreshMenu()
         if let reason { status.button?.toolTip = "CleanKeys stopped: " + reason }
+        if completed { showCompletionToast() }
+    }
+
+    private func hideCompletionToast() {
+        completionToast?.orderOut(nil)
+        completionToast = nil
+    }
+
+    private func showCompletionToast() {
+        hideCompletionToast()
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        let toast = makeCompletionToast(on: screen)
+        completionToast = toast
+        toast.orderFrontRegardless()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self, weak toast] in
+            guard let self, let toast, self.completionToast === toast else { return }
+            self.hideCompletionToast()
+        }
     }
 
     @objc private func showHelp() {

@@ -2,12 +2,41 @@
 
 A tiny, native menu bar utility that temporarily blocks keyboard input while you clean your Mac.
 
-Wiping a keyboard can trigger shortcuts, type unwanted text, or submit accidental password attempts. CleanKeys provides a dedicated, attended cleaning mode: the desktop is covered by a black screen, ordinary keyboard events are suppressed, and input is restored automatically after a short countdown.
+Wiping a keyboard can trigger shortcuts, type unwanted text, or submit accidental password attempts. CleanKeys provides a dedicated, attended cleaning mode: the desktop is covered by a full-display cleaning interface, ordinary keyboard events are suppressed, and input is restored automatically after a short countdown.
+
+## Preview
+
+### Keyboard Cleaning
+
+**Aurora** · The default theme, with a soft teal glow and a live countdown ring.
+
+![CleanKeys keyboard cleaning in Aurora theme](docs/previews/keyboard-aurora.png)
+
+| Zen | Cosmos |
+| --- | --- |
+| ![Zen theme](docs/previews/keyboard-zen.png) | ![Cosmos theme](docs/previews/keyboard-cosmos.png) |
+
+| Pure Black | Pure White |
+| --- | --- |
+| ![Pure Black keyboard theme](docs/previews/keyboard-pureBlack.png) | ![Pure White keyboard theme](docs/previews/keyboard-pureWhite.png) |
+
+### Screen Cleaning
+
+Switch between pure black and pure white to make dust and smudges easier to see. The compact control bar keeps the timer and finish button available while leaving most of the display unobstructed.
+
+| Black surface | White surface |
+| --- | --- |
+| ![Black screen-cleaning surface](docs/previews/screen-pureBlack.png) | ![White screen-cleaning surface](docs/previews/screen-pureWhite.png) |
+
+All previews are rendered directly from the native AppKit interface using `./scripts/preview.sh`.
 
 ## Features
 
 - Cleaning sessions of 1, 3, or 5 minutes.
-- Black, borderless overlays on connected displays.
+- Two cleaning modes: a themed keyboard-cleaning interface and a black/white screen-cleaning surface with a compact control bar.
+- Five keyboard-cleaning appearances: Aurora, Zen, Cosmos, Pure Black and Pure White. The selected theme is remembered.
+- Live ring countdown, subtle glow (respects Reduce Motion), and a brief completion confirmation.
+- Synchronized, borderless overlays on all connected displays.
 - Two-click mouse confirmation to finish early; automatic timeout as a fallback.
 - Native Swift and AppKit implementation with no third-party dependencies.
 - No keystroke logging, analytics, networking, or background daemon.
@@ -24,9 +53,11 @@ Wiping a keyboard can trigger shortcuts, type unwanted text, or submit accidenta
 ## Clean your Mac
 
 1. Make sure the Mac is unlocked and close any password prompt or secure-input session.
-2. Click the menu bar keyboard icon and select **Clean for 1 minute**, **3 minutes**, or **5 minutes**.
-3. Wait for the black cleaning screen, then clean the keyboard and/or display.
-4. Click **Finish cleaning…**, then **Confirm finish** within four seconds. Alternatively, let the countdown expire.
+2. Click the menu bar keyboard icon. Choose **Keyboard Cleaning** or **Screen Cleaning**, then **1**, **3**, or **5 minutes**.
+3. Wait for the cleaning overlay. Keyboard Cleaning shows the selected appearance and a live ring countdown. Screen Cleaning starts with a pure black surface; use **Switch to white** to inspect different kinds of dust and smudges. Its compact controls stay at the bottom.
+4. Click **Finish cleaning…**, then **Confirm finish** within four seconds. Alternatively, let the countdown expire. Input is immediately restored and a brief “All clean!” confirmation appears.
+
+Use **Appearance** in the menu bar to change the keyboard-cleaning theme. Screen Cleaning always starts in black; changing its tone does not change your saved appearance.
 
 > [!IMPORTANT]
 > CleanKeys is **not** the macOS Lock Screen and does not secure the session against other people. Keep your Mac attended. It cannot guarantee suppression on the macOS password screen, FileVault, Touch ID or the power button, firmware-level input, or other system-reserved events. It does not bypass or prevent organizational idle-lock or device-management policies. Do not rely on it when the Mac is actually locked.
@@ -45,7 +76,13 @@ cd cleankeys-macos
 open dist/CleanKeys.app
 ```
 
-The default build targets the current machine. To build and package a Universal app for both architectures:
+To generate offscreen visual previews and check the overlay layout without capturing any keyboard events or requiring Accessibility permission:
+
+```sh
+./scripts/preview.sh
+```
+
+Preview PNGs are saved in `dist/previews/`. The default build targets the current machine. To build and package a Universal app for both architectures:
 
 ```sh
 ./scripts/package.sh
