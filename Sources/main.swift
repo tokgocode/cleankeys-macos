@@ -97,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let logger = Logger(subsystem: "com.tokgocode.cleankeys", category: "lifecycle")
     private var lastInterruption: CleaningInterruption?
+    private var showingStatusMenu = false
     private var windows: [CleaningWindow] = []
     private var overlays: [CleaningOverlayView] = []
     private var completionToast: NSPanel?
@@ -115,7 +116,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         gate.onFailure = { [weak self] in
             self?.finish(interruption: IsSecureEventInputEnabled() ? .secureInput : .eventTapUnavailable)
         }
-        refreshMenu()
+        if let button = status.button {
+            button.target = self
+            button.action = #selector(showStatusMenu(_:))
+            button.sendAction(on: [.leftMouseDown, .rightMouseDown])
+        }
+        refreshStatusIcon()
         let center = NSWorkspace.shared.notificationCenter
         let interruptions: [(Notification.Name, CleaningInterruption)] = [
             (NSWorkspace.willSleepNotification, .systemSleep),
@@ -149,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if isCleaning { finish(interruption: .displayChanged) }
     }
 
-    private func refreshMenu() {
+    private func refreshStatusIcon() {
         if let button = status.button {
             button.image = NSImage(systemSymbolName: isCleaning ? "lock.fill" : "keyboard",
                 accessibilityDescription: isCleaning ? "Keyboard blocked" : "CleanKeys")
@@ -157,6 +163,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.toolTip = isCleaning ? "CleanKeys: cleaning mode active"
                 : lastInterruption.map { "CleanKeys — " + $0.title } ?? "CleanKeys"
         }
+    }
+
+    @objc private func showStatusMenu(_ button: NSStatusBarButton) {
+        guard !showingStatusMenu else { return }
+        // Capture the pointer before constructing the menu. A status item can
+        // move between displays or be rearranged by macOS between clicks.
+        let keyboard = NSApp.currentEvent?.type == .keyDown || NSApp.currentEvent?.type == .keyUp
+        let pointer = keyboard ? nil : NSEvent.mouseLocation
+        let rect = button.window?.convertToScreen(button.convert(button.bounds, to: nil))
+        let displays = NSScreen.screens.map { screen in
+            let height = max(NSStatusBar.system.thickness, screen.safeAreaInsets.top,
+                             screen.frame.maxY - screen.visibleFrame.maxY)
+            return MenuDisplay(frame: screen.frame, menuBarHeight: height)
+        }
+        let menu = makeStatusMenu()
+        showingStatusMenu = true
+        button.highlight(true)
+        defer {
+            button.highlight(false)
+            showingStatusMenu = false
+        }
+        if let origin = MenuPlacement.origin(button: rect, pointer: pointer, displays: displays,
+                                             menuWidth: menu.size.width) {
+            menu.popUp(positioning: nil, at: origin, in: nil)
+        } else {
+            // During a display reconfiguration, only the local view may be available.
+            let bounds = button.bounds
+            let corner = NSPoint(x: bounds.minX, y: button.isFlipped ? bounds.maxY : bounds.minY)
+            menu.popUp(positioning: nil, at: corner, in: button)
+        }
+    }
+
+    private func makeStatusMenu() -> NSMenu {
         let menu = NSMenu()
         let heading = NSMenuItem(title: isCleaning ? "Keyboard protected" : appName, action: nil, keyEquivalent: "")
         heading.isEnabled = false
@@ -200,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         menu.addItem(.separator())
         menu.addItem(item("Quit CleanKeys", #selector(quit)))
-        status.menu = menu
+        return menu
     }
 
     private func item(_ title: String, _ action: Selector) -> NSMenuItem {
@@ -214,14 +253,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               let selected = CleaningTheme(rawValue: value) else { return }
         theme = selected
         UserDefaults.standard.set(selected.rawValue, forKey: "appearance")
-        refreshMenu()
     }
 
     @objc private func toggleScreenTone() {
         guard isCleaning, mode == .screen else { return }
         screenTone = screenTone == .pureBlack ? .pureWhite : .pureBlack
         overlays.forEach { $0.setScreenTone(screenTone) }
-        refreshMenu()
     }
 
     @objc private func beginFromMenu(_ sender: NSMenuItem) {
@@ -251,7 +288,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         confirmUntil = nil
         logger.notice("Cleaning session started")
         makeWindows()
-        refreshMenu()
+        refreshStatusIcon()
         tick()
         guard isCleaning else { return }
         let heartbeat = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
@@ -348,7 +385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             logger.notice("Cleaning ended; keyboard restored")
         }
-        refreshMenu()
+        refreshStatusIcon()
         if completed { showCompletionToast() }
     }
 

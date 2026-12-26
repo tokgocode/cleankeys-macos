@@ -80,11 +80,22 @@ struct CleaningPalette {
     }
 }
 
-/// Opaque, self-contained gradient. The subtle glow breathes using Core Animation,
-/// without redrawing the entire display at every countdown tick.
-private final class ThemeBackgroundView: NSView {
+/// Soft light fields are drawn once by Core Animation and drift independently.
+/// Coordinates are fractions of the screen, measured from the lower left.
+final class ThemeBackgroundView: NSView {
+    private struct Light {
+        let layer: CAGradientLayer
+        let center: CGPoint
+        let radius: CGSize
+        let travel: CGPoint
+        let seconds: Double
+    }
+
     private let base = CAGradientLayer()
-    private var glowLayers: [CAGradientLayer] = []
+    private let stars = CAShapeLayer()
+    private var lights: [Light] = []
+    private var lastSize = CGSize.zero
+    private var reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
     override var isOpaque: Bool { true }
 
@@ -95,47 +106,86 @@ private final class ThemeBackgroundView: NSView {
         layer?.addSublayer(base)
         base.startPoint = CGPoint(x: 0.10, y: 0.90)
         base.endPoint = CGPoint(x: 0.90, y: 0.10)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(motionChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func apply(_ palette: CleaningPalette) {
+    deinit { NSWorkspace.shared.notificationCenter.removeObserver(self) }
+
+    func apply(_ theme: CleaningTheme) {
+        let palette = theme.palette
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         layer?.backgroundColor = palette.backgrounds[0].cgColor
-        let colors = palette.backgrounds.count > 1 ? palette.backgrounds : [palette.backgrounds[0], palette.backgrounds[0]]
-        base.colors = colors.map(\.cgColor)
-        glowLayers.forEach { $0.removeFromSuperlayer() }
-        glowLayers.removeAll()
+        base.colors = palette.backgrounds.count > 1 ? palette.backgrounds.map(\.cgColor) : nil
+        lights.forEach { $0.layer.removeFromSuperlayer() }
+        lights.removeAll()
+        stars.removeFromSuperlayer()
+        stars.path = nil
 
-        for (index, color) in palette.glows.enumerated() {
-            let glow = CAGradientLayer()
-            glow.type = .radial
-            glow.startPoint = CGPoint(x: 0.5, y: 0.5)
-            glow.endPoint = CGPoint(x: 1, y: 1)
-            glow.colors = [color.withAlphaComponent(palette.dark ? 0.33 : 0.30).cgColor,
-                           color.withAlphaComponent(0).cgColor]
-            glow.locations = [0, 1]
-            glow.opacity = 0.82
-            layer?.addSublayer(glow)
-            glowLayers.append(glow)
-            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                let pulse = CABasicAnimation(keyPath: "opacity")
-                pulse.fromValue = 0.64
-                pulse.toValue = 1.0
-                pulse.duration = Double(9 + index * 4)
-                pulse.autoreverses = true
-                pulse.repeatCount = .infinity
-                pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                glow.add(pulse, forKey: "breathingGlow")
-            }
+        // A soft pool, a translucent curved fold, and a diffuse outer halo.
+        let pool: [(Double, CGFloat)] = [(0, 1), (0.34, 0.68), (0.72, 0.17), (1, 0)]
+        let fold: [(Double, CGFloat)] = [(0, 0), (0.45, 0.08), (0.69, 0.44),
+                                       (0.80, 1), (0.84, 0.35), (0.91, 0.08), (1, 0)]
+        let haze: [(Double, CGFloat)] = [(0, 0.12), (0.47, 0.65), (0.65, 1), (0.86, 0.20), (1, 0)]
+        func add(_ color: NSColor, _ stops: [(Double, CGFloat)], strength: CGFloat,
+                 center: CGPoint, radius: CGSize, travel: CGPoint, seconds: Double) {
+            let field = CAGradientLayer()
+            field.type = .radial
+            field.startPoint = CGPoint(x: 0.5, y: 0.5)
+            field.endPoint = CGPoint(x: 1, y: 1)
+            field.locations = stops.map { NSNumber(value: $0.0) }
+            field.colors = stops.map { color.withAlphaComponent($0.1 * strength).cgColor }
+            layer?.addSublayer(field)
+            lights.append(Light(layer: field, center: center, radius: radius, travel: travel, seconds: seconds))
+        }
+
+        switch theme {
+        case .aurora:
+            // Two offset arcs on the left form a slowly shifting turquoise curtain.
+            add(palette.glows[0], pool, strength: 0.42, center: .init(x: 0.04, y: 0.74),
+                radius: .init(width: 0.5, height: 0.66), travel: .init(x: 0.10, y: -0.18), seconds: 14)
+            add(palette.accent, fold, strength: 0.22, center: .init(x: -0.245, y: 1.10),
+                radius: .init(width: 0.72, height: 1.13), travel: .init(x: 0.025, y: -0.10), seconds: 16)
+            add(palette.glows[0], fold, strength: 0.32, center: .init(x: -0.28, y: 0.97),
+                radius: .init(width: 0.75, height: 0.81), travel: .init(x: 0.02, y: 0.14), seconds: 12)
+            add(palette.glows[1], pool, strength: 0.60, center: .init(x: 0.96, y: 0.30),
+                radius: .init(width: 0.49, height: 0.78), travel: .init(x: -0.08, y: 0.19), seconds: 19)
+            add(palette.glows[0], fold, strength: 0.33, center: .init(x: 1.20, y: -0.18),
+                radius: .init(width: 0.69, height: 1.14), travel: .init(x: -0.02, y: -0.13), seconds: 15)
+        case .zen:
+            // Broad sage shadows and a sunlit edge, with very little contrast.
+            add(palette.accent, haze, strength: 0.18, center: .init(x: -0.10, y: 1.15),
+                radius: .init(width: 0.62, height: 1.06), travel: .init(x: -0.08, y: -0.17), seconds: 21)
+            add(palette.glows[0], pool, strength: 0.56, center: .init(x: 0.07, y: 0.49),
+                radius: .init(width: 0.38, height: 0.67), travel: .init(x: 0.13, y: 0.19), seconds: 18)
+            add(palette.glows[1], pool, strength: 0.54, center: .init(x: 0.89, y: 0.16),
+                radius: .init(width: 0.47, height: 0.76), travel: .init(x: -0.06, y: 0.24), seconds: 16)
+            add(.white, fold, strength: 0.39, center: .init(x: 1.06, y: -0.34),
+                radius: .init(width: 0.71, height: 1.18), travel: .init(x: 0.06, y: 0.12), seconds: 20)
+        case .cosmos:
+            add(palette.glows[0], pool, strength: 0.52, center: .init(x: 0.12, y: 0.65),
+                radius: .init(width: 0.37, height: 0.64), travel: .init(x: 0.06, y: -0.22), seconds: 19)
+            add(palette.glows[1], haze, strength: 0.29, center: .init(x: -0.06, y: 0.84),
+                radius: .init(width: 0.44, height: 0.89), travel: .init(x: 0.07, y: 0.16), seconds: 16)
+            add(palette.glows[1], pool, strength: 0.58, center: .init(x: 0.93, y: 0.26),
+                radius: .init(width: 0.42, height: 0.72), travel: .init(x: -0.09, y: 0.24), seconds: 18)
+            add(palette.glows[0], haze, strength: 0.30, center: .init(x: 1.12, y: 0.05),
+                radius: .init(width: 0.45, height: 0.94), travel: .init(x: -0.07, y: -0.10), seconds: 14)
+            stars.fillColor = palette.text.withAlphaComponent(0.48).cgColor
+            layer?.addSublayer(stars)
+        case .pureBlack, .pureWhite:
+            break
         }
         positionLayers()
-        CATransaction.commit()
     }
 
     override func layout() {
         super.layout()
+        guard bounds.size != lastSize else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         positionLayers()
@@ -143,15 +193,55 @@ private final class ThemeBackgroundView: NSView {
     }
 
     private func positionLayers() {
+        lastSize = bounds.size
         base.frame = bounds
-        let width = bounds.width
-        let height = bounds.height
-        for (index, glow) in glowLayers.enumerated() {
-            let w = width * 1.05
-            let h = height * 1.45
-            let center = CGPoint(x: width * (index == 0 ? 0.15 : 0.90),
-                                 y: height * (index == 0 ? 0.83 : 0.15))
-            glow.frame = CGRect(x: center.x - w / 2, y: center.y - h / 2, width: w, height: h)
+        let w = bounds.width, h = bounds.height
+        for light in lights {
+            light.layer.bounds = CGRect(x: 0, y: 0, width: 2 * w * light.radius.width,
+                                        height: 2 * h * light.radius.height)
+            light.layer.position = CGPoint(x: w * light.center.x, y: h * light.center.y)
+        }
+        if stars.superlayer != nil {
+            // One static path for the entire sky. Keep the controls and timer clear.
+            stars.frame = bounds
+            let sky = CGMutablePath()
+            var seed: UInt32 = 2026
+            func sample() -> CGFloat {
+                seed = seed &* 1664525 &+ 1013904223
+                return CGFloat(seed) / CGFloat(UInt32.max)
+            }
+            for _ in 0..<210 {
+                let x = sample(), y = sample()
+                let radius = 0.45 + pow(sample(), 3) * 0.95
+                guard abs(x - 0.5) > 0.21, y < 0.88 else { continue }
+                sky.addEllipse(in: CGRect(x: w * x - radius, y: h * y - radius,
+                                          width: 2 * radius, height: 2 * radius))
+            }
+            stars.path = sky
+        }
+        updateMotion(reduced: reduceMotion)
+    }
+
+    @objc private func motionChanged() {
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if reduced != reduceMotion { updateMotion(reduced: reduced) }
+    }
+
+    func updateMotion(reduced: Bool) {
+        reduceMotion = reduced
+        for light in lights {
+            let field = light.layer
+            field.removeAnimation(forKey: "drift")
+            guard !reduced, !bounds.isEmpty else { continue }
+            let drift = CABasicAnimation(keyPath: "position")
+            drift.fromValue = field.position
+            drift.toValue = CGPoint(x: field.position.x + bounds.width * light.travel.x,
+                                    y: field.position.y + bounds.height * light.travel.y)
+            drift.duration = light.seconds
+            drift.autoreverses = true
+            drift.repeatCount = .infinity
+            drift.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            field.add(drift, forKey: "drift")
         }
     }
 }
@@ -406,7 +496,7 @@ final class CleaningOverlayView: NSView {
 
     private func applyPalette() {
         let palette = self.palette
-        background.apply(palette)
+        background.apply(theme)
         appearance = NSAppearance(named: palette.dark ? .darkAqua : .aqua)
         primaryLabels.forEach { $0.textColor = palette.text }
         secondaryLabels.forEach { $0.textColor = palette.secondary }

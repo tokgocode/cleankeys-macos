@@ -15,12 +15,12 @@ Thanks for helping improve CleanKeys!
 
 ## Manual acceptance checks
 
-Automated tests cover countdown logic, and CI verifies native compilation/signing. They do not grant Accessibility or simulate keyboard suppression.
+Automated tests cover countdown logic and menu placement, and CI verifies native compilation/signing. They do not grant Accessibility or simulate keyboard suppression.
 
 On an unlocked, attended Mac with authorized permissions:
 
 - Start a 1-minute Keyboard Cleaning session. Check the ring countdown and overlays on every connected display.
-- Select each Appearance theme and verify text contrast, layout, and the saved selection after relaunch. Check Reduce Motion disables breathing glows.
+- Select each Appearance theme and verify text contrast, layout, and the saved selection after relaunch. Check that changing Reduce Motion during a session stops and restarts ambient movement. Use `./scripts/preview.sh --live` to review the three animated backgrounds without blocking input.
 - Start Screen Cleaning, toggle white/black on each display, and confirm all overlays synchronize without restarting the countdown or releasing protection.
 - Run `./scripts/preview.sh` for offscreen theme and compact-layout checks; no keyboard events are blocked during previews.
 - With an unsaved or non-sensitive test document underneath, press a few harmless ordinary keys; confirm the document stays unchanged.
@@ -29,7 +29,7 @@ On an unlocked, attended Mac with authorized permissions:
 - Check that an accidental first Finish click expires without exiting.
 - Deny or revoke permission and confirm that cleaning mode does not claim protection.
 - Check that sleep, display changes, session deactivation, and app termination end cleaning mode cleanly. Confirm that on wake the menu bar app stays available and reports the interruption in its tooltip; it must not resume protection automatically.
-- Open and dismiss the menu repeatedly, select themes and start/finish sessions. Confirm the menu remains anchored to CleanKeys even when neighbouring status items appear/disappear.
+- Left- and right-click CleanKeys repeatedly, including at the top edge of each display. Verify that the menu stays under the clicked icon after neighbouring items appear or disappear. Open both cleaning submenus and check the selected theme after reopening Appearance.
 
 Do not test with passwords, FileVault, or the OS lock screen. Avoid submitting screenshots, recordings, or logs containing private information.
 

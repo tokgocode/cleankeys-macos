@@ -2,6 +2,12 @@
 
 Notable changes to CleanKeys are documented here.
 
+## Unreleased
+
+- Anchor the status menu to the clicked CleanKeys icon, including after menu bar items move or the active display changes.
+- Add gently drifting light to Aurora, Zen and Cosmos, with live support for Reduce Motion. Keep the black and white backgrounds still.
+- Add a windowed lighting preview via `./scripts/preview.sh --live`.
+
 ## 0.2.1 — App icon and interruption handling
 
 - Add an original Aurora-inspired app icon with native macOS Retina icon representations.

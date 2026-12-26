@@ -12,7 +12,7 @@ Wiping a keyboard can trigger shortcuts, type unwanted text, or submit accidenta
 
 ### Keyboard Cleaning
 
-**Aurora** · The default theme, with a soft teal glow and a live countdown ring.
+**Aurora** pairs the countdown ring with slow-moving teal ribbons. **Zen** blends warm sunlight with sage shadows. **Cosmos** has drifting blue and violet clouds behind a still star field.
 
 ![CleanKeys keyboard cleaning in Aurora theme](docs/previews/keyboard-aurora.png)
 
@@ -39,7 +39,7 @@ All previews are rendered directly from the native AppKit interface using `./scr
 - Cleaning sessions of 1, 3, or 5 minutes.
 - Two cleaning modes: a themed keyboard-cleaning interface and a black/white screen-cleaning surface with a compact control bar.
 - Five keyboard-cleaning appearances: Aurora, Zen, Cosmos, Pure Black and Pure White. The selected theme is remembered.
-- Live ring countdown, subtle glow (respects Reduce Motion), and a brief completion confirmation.
+- Live ring countdown and a brief completion confirmation. Reduce Motion freezes the background. Pure Black, Pure White and Screen Cleaning always use static backgrounds.
 - Synchronized, borderless overlays on all connected displays.
 - Two-click mouse confirmation to finish early; automatic timeout as a fallback.
 - Native Swift and AppKit implementation with no third-party dependencies.
@@ -79,6 +79,8 @@ cd cleankeys-macos
 ./scripts/build.sh
 open dist/CleanKeys.app
 ```
+
+To compare the three animated backgrounds in a window without blocking keyboard input, run `./scripts/preview.sh --live`. Close the window to exit.
 
 To generate offscreen visual previews and check the overlay layout without capturing any keyboard events or requiring Accessibility permission:
 

@@ -6,5 +6,5 @@ trap 'rm -rf "$TMP"' EXIT
 swiftc -swift-version 5 -module-cache-path "$TMP/module-cache" \
     Sources/Countdown.swift Sources/CleaningInterface.swift Tests/Preview/main.swift \
     -framework AppKit -framework QuartzCore -o "$TMP/previews"
-"$TMP/previews" "$PWD/dist/previews"
+"$TMP/previews" "$PWD/dist/previews" "$@"
 echo "Previews: $PWD/dist/previews"

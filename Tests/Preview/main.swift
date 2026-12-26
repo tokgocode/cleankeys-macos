@@ -1,14 +1,64 @@
 import AppKit
+import QuartzCore
 
-// A design-only harness: no event tap, permission prompt, full-screen window,
-// or real keyboard suppression. All windows remain offscreen.
+// This harness never installs an event tap or requests input permissions.
 let app = NSApplication.shared
-app.setActivationPolicy(.prohibited)
+let live = CommandLine.arguments.dropFirst(2).contains("--live")
+app.setActivationPolicy(live ? .accessory : .prohibited)
 let output = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
 
 func descendants(of view: NSView) -> [NSView] {
     [view] + view.subviews.flatMap(descendants(of:))
+}
+
+// Optional windowed demo. Only the theme background animates, so this preview
+// cannot be mistaken for an active cleaning session.
+final class LightPreview: NSObject, NSWindowDelegate {
+    private let themes: [CleaningTheme] = [.aurora, .zen, .cosmos]
+    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 600),
+                                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    private let background = ThemeBackgroundView(frame: .zero)
+
+    func show() {
+        window.title = "CleanKeys — Light preview (keyboard stays active)"
+        window.delegate = self
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 380, height: 280)
+        let content = window.contentView!
+        background.frame = content.bounds
+        background.autoresizingMask = [.width, .height]
+        content.addSubview(background)
+        let selector = NSSegmentedControl(labels: themes.map(\.title), trackingMode: .selectOne,
+                                          target: self, action: #selector(selectTheme(_:)))
+        selector.selectedSegment = 0
+        selector.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(selector)
+        NSLayoutConstraint.activate([
+            selector.centerXAnchor.constraint(equalTo: background.centerXAnchor),
+            selector.bottomAnchor.constraint(equalTo: background.bottomAnchor, constant: -24)
+        ])
+        selectTheme(selector)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func selectTheme(_ sender: NSSegmentedControl) {
+        guard themes.indices.contains(sender.selectedSegment) else { return }
+        let theme = themes[sender.selectedSegment]
+        background.apply(theme)
+        sender.appearance = NSAppearance(named: theme.palette.dark ? .darkAqua : .aqua)
+    }
+
+    func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
+}
+
+if live {
+    let preview = LightPreview()
+    preview.show()
+    withExtendedLifetime(preview) { app.run() }
+    exit(0)
 }
 
 func render(mode: CleaningMode, theme: CleaningTheme, size: NSSize, name: String) throws {
@@ -49,6 +99,41 @@ func render(mode: CleaningMode, theme: CleaningTheme, size: NSSize, name: String
         fatalError("Cannot encode preview")
     }
     try image.write(to: output.appendingPathComponent(name + ".png"))
+
+    guard let background = views.compactMap({ $0 as? ThemeBackgroundView }).first else {
+        fatalError("Missing theme background")
+    }
+    let layers = background.layer?.sublayers ?? []
+    func drifts() -> [CABasicAnimation] {
+        layers.compactMap { $0.animation(forKey: "drift") as? CABasicAnimation }
+    }
+    let decorative = theme != .pureBlack && theme != .pureWhite
+    assert(drifts().isEmpty == (!decorative || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
+    background.updateMotion(reduced: true)
+    assert(drifts().isEmpty)
+    background.updateMotion(reduced: false)
+    assert(drifts().isEmpty == !decorative)
+    for motion in drifts() {
+        assert(motion.keyPath == "position" && motion.autoreverses && motion.duration >= 12)
+        assert(motion.repeatCount.isInfinite)
+    }
+    if decorative && name != "keyboard-compact" {
+        // Snapshot the extreme of each light's travel to check readability.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in layers {
+            if let drift = layer.animation(forKey: "drift") as? CABasicAnimation,
+               let point = (drift.toValue as? NSValue)?.pointValue {
+                layer.removeAnimation(forKey: "drift")
+                layer.position = point
+            }
+        }
+        CATransaction.commit()
+        overlay.cacheDisplay(in: overlay.bounds, to: bitmap)
+        let shifted = bitmap.representation(using: .png, properties: [:])!
+        assert(shifted != image, "Expected visible lighting change in \(name)")
+        try shifted.write(to: output.appendingPathComponent(name + "-shifted.png"))
+    }
 
     overlay.update(remaining: 137, fraction: 137.0 / 180, confirming: true)
     assert(finish.title == "Confirm finish")
